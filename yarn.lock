@@ -127,6 +127,18 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@cordisjs/fs-broker@workspace:packages/fs/broker":
+  version: 0.0.0-use.local
+  resolution: "@cordisjs/fs-broker@workspace:packages/fs/broker"
+  dependencies:
+    "@cordisjs/fs": "npm:^2.0.0-rc.0"
+    cordis: "npm:^4.0.0-rc.13"
+  peerDependencies:
+    "@cordisjs/fs": ^2.0.0-rc.0
+    cordis: ^4.0.0-rc.13
+  languageName: unknown
+  linkType: soft
+
 "@cordisjs/fs-conformance@npm:^0.0.0, @cordisjs/fs-conformance@workspace:packages/fs/conformance":
   version: 0.0.0-use.local
   resolution: "@cordisjs/fs-conformance@workspace:packages/fs/conformance"
