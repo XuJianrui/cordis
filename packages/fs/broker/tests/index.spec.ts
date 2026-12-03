@@ -1,5 +1,3 @@
-import { Context } from '../../../core/src/index.ts'
-import { Fs } from '../../core/src/index.ts'
 import { Broker } from '../src/index.ts'
 import { expect, describe, it } from 'vitest'
 
@@ -48,10 +46,10 @@ async function textOf(result: { stream: ReadableStream<Uint8Array> }) {
 }
 
 function setup(routes: any[]) {
-  const root = new Context()
-  root.plugin(Fs)
-  const broker = new Broker(root, { mount: 'broker://', routes })
-  return { root, broker }
+  // 只测路由：BaseFs 的构造只需要 ctx.fs.mount，不需要一个真的 Fs 服务。
+  const ctx = { fs: { mount() {} } } as any
+  const broker = new Broker(ctx, { mount: 'broker://', routes })
+  return { ctx, broker }
 }
 
 describe('fs broker', () => {
