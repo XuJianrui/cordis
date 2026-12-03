@@ -39,7 +39,9 @@ export interface Route {
   strategy?: Strategy
 }
 
-export interface Config extends BaseFs.Config {
+export interface Config {
+  /** Such as `broker:` or `broker://host/`. */
+  mount: string
   routes: Route[]
 }
 
