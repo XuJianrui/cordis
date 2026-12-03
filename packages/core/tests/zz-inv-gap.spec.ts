@@ -35,6 +35,24 @@ describe('zz inv gap', () => {
     expect(divergent.length).toBe(0)
   })
 
+  it('INV-1: isolate 出来的 fiber 同样满足 ctx.fiber === self', async () => {
+    // 边界：上面只覆盖 root/provide/inject/plugin，没覆盖 isolate。
+    // 用法注意：isolate(<服务名>)，传不存在的名字会让子 context 的 provide 与 root 冲突。
+    const root = new Context()
+    root.use((ctx) => { ctx.provide('a', 1) })
+    await sleep()
+    const iso = root.isolate('a')
+    iso.use((ctx) => { ctx.provide('a', 2) })
+    iso.use((ctx) => { ctx.inject(['a'], () => {}) })
+    await sleep(150)
+    const all = allFibers(root)
+    expect(all.length).toBeGreaterThanOrEqual(2)  // 至少 root 的 + isolate 的
+    const failed = all.filter((f) => f.state === 3)
+    expect(failed.length).toBe(0)                 // 场景本身不能是坏的
+    const divergent = all.filter((f) => f.ctx && f.ctx.fiber !== f)
+    expect(divergent.length).toBe(0)
+  })
+
   it('INV-2: 换 provider 后 epoch 必须变（(revision, uids) 的函数）', async () => {
     const root = new Context()
     const p = root.use((ctx) => { ctx.provide('a', { gen: 1 }) })
