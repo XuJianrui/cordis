@@ -14,8 +14,6 @@ import type {
   WriteOptions,
   WriteResult,
 } from '@cordisjs/fs'
-import { BaseFs } from '@cordisjs/fs'
-import { Context } from 'cordis'
 import type { Awaitable } from 'cosmokit'
 
 /**
@@ -60,12 +58,12 @@ export interface Config {
  *   is not reported through it.
  * - Writes never fan out: a route has one writer by construction.
  */
-export class Broker extends BaseFs {
+export class Broker implements FsProvider {
   private routes: Route[]
   private cursor = new Map<Route, number>()
 
-  constructor(ctx: Context, config: Config) {
-    super(ctx, config)
+  constructor(public ctx: any, config: Config) {
+    ctx.fs.mount(config.mount, this)
     this.routes = [...config.routes].sort((a, b) => b.prefix.length - a.prefix.length)
     for (const route of this.routes) {
       if (!route.providers.length) throw new Error(`route ${route.prefix} has no provider`)
