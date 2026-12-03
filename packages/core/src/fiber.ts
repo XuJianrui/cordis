@@ -3,6 +3,7 @@ import { Context } from './context.ts'
 import { Component } from './registry.ts'
 import { buildStack, composeError, DisposableList, formatError, getTraceable, isConstructor, isObject, symbols } from './utils.ts'
 import { Impl } from './reflect.ts'
+import { FiberState, INACTIVE, resolve, state } from './resolve.ts'
 import { StandardSchemaV1 } from '@standard-schema/spec'
 
 declare module './context.ts' {
@@ -87,15 +88,7 @@ interface EffectRunner<T> {
   getStack: () => string[]
 }
 
-export const enum FiberState {
-  PENDING,
-  LOADING,
-  ACTIVE,
-  FAILED,
-  DISPOSED,
-  UNLOADING,
-  UPDATING,
-}
+export { FiberState } from './resolve.ts'
 
 interface Update extends PromiseWithResolvers<void> {
   config: any
@@ -125,7 +118,6 @@ export namespace CordisError {
   } as const
 }
 
-const INACTIVE = '__INACTIVE__'
 
 export namespace Fiber {
   export interface Options {
@@ -453,10 +445,7 @@ export class Fiber {
   }
 
   private _getState() {
-    if (this.uid === null) return FiberState.DISPOSED
-    if (this._failure) return FiberState.FAILED
-    if (this._runner.epoch !== INACTIVE) return FiberState.ACTIVE
-    return FiberState.PENDING
+    return state(this.uid, this._failure, this._runner.epoch)
   }
 
   private _updateState(callback: () => void | FiberState) {
@@ -512,16 +501,7 @@ export class Fiber {
 
   private _refresh() {
     if (this.uid === null) return
-    let epoch = `${this._revision}`
-    for (const name of Object.keys(this.inject)) {
-      const impl = this._store[name]
-      if (!impl) {
-        epoch = INACTIVE
-        break
-      }
-      epoch += ':' + impl.uid
-    }
-    this._setEpoch(epoch)
+    this._setEpoch(resolve(this.inject, this._store, this._revision))
   }
 
   private _setEpoch(epoch: string) {
