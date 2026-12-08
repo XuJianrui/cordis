@@ -3,6 +3,7 @@ import { Context } from './context.ts'
 import { Component } from './registry.ts'
 import { buildStack, composeError, DisposableList, formatError, getTraceable, isConstructor, isObject, SuppressedError, symbols } from './utils.ts'
 import { Impl } from './reflect.ts'
+import { FiberState, INACTIVE, resolve, state } from './resolve.ts'
 
 declare module './context.ts' {
   export interface Context extends Pick<Fiber, 'effect'> {
@@ -51,22 +52,7 @@ interface EffectRunner<T> {
 }
 
 /** Lifecycle state of a `Fiber`. */
-export const enum FiberState {
-  /** Waiting for required services to become available. */
-  PENDING,
-  /** Executing the component callback or constructor and its initialization effect. */
-  LOADING,
-  /** Loaded and providing its services. */
-  ACTIVE,
-  /** Failed during configuration resolution, loading or updating; recovers via `restart()`, `update()` or `registry.replace()`. */
-  FAILED,
-  /** Permanently disposed; cannot be restarted or updated. */
-  DISPOSED,
-  /** Waiting for dependent fibers to unload and running registered disposers. */
-  UNLOADING,
-  /** Applying an update through `internal/update` while continuing to provide its services. */
-  UPDATING,
-}
+export { FiberState } from './resolve.ts'
 
 interface Update extends PromiseWithResolvers<void> {
   config: any
@@ -108,7 +94,6 @@ export namespace FiberError {
   } as const
 }
 
-const INACTIVE = '__INACTIVE__'
 
 export namespace Fiber {
   /** @experimental */
@@ -598,10 +583,7 @@ export class Fiber<T = unknown> implements PromiseLike<T | undefined> {
   }
 
   private _getState() {
-    if (this.uid === null) return FiberState.DISPOSED
-    if (this._failure) return FiberState.FAILED
-    if (this._runner.epoch !== INACTIVE) return FiberState.ACTIVE
-    return FiberState.PENDING
+    return state(this.uid, this._failure, this._runner.epoch)
   }
 
   private _updateState(callback: () => void | FiberState) {
@@ -654,16 +636,7 @@ export class Fiber<T = unknown> implements PromiseLike<T | undefined> {
 
   private _refresh() {
     if (this.uid === null) return
-    let epoch = `${this._revision}`
-    for (const name of Object.keys(this.inject)) {
-      const impl = this._store[name]
-      if (!impl) {
-        epoch = INACTIVE
-        break
-      }
-      epoch += ':' + impl.uid
-    }
-    this._setEpoch(epoch)
+    this._setEpoch(resolve(this.inject, this._store, this._revision))
   }
 
   private _setEpoch(epoch: string) {
