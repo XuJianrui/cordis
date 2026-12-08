@@ -1,0 +1,21 @@
+{
+  "name": "@cordisjs/fs-broker",
+  "description": "A prefix-routing broker provider for Cordis",
+  "version": "0.1.0",
+  "sideEffects": false,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "files": [
+    "lib"
+  ],
+  "license": "MIT",
+  "peerDependencies": {
+    "@cordisjs/fs": "^2.0.0-rc.0",
+    "cordis": "^4.0.0-rc.13"
+  },
+  "devDependencies": {
+    "@cordisjs/fs": "^2.0.0-rc.0",
+    "cordis": "^4.0.0-rc.13"
+  }
+}

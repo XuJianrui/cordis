@@ -1,9 +1,8 @@
 import { Context, DisposableList, Service } from 'cordis'
 import { Dict, hyphenate, Time } from 'cosmokit'
-import type {} from '@cordisjs/loader'
 import { CliSyntaxError, Command, CommandConfig, ParseArgument } from './command.ts'
 import { Input } from './parser.ts'
-import * as help from './help.ts'
+import help from './help.ts'
 import kleur from 'kleur'
 
 export * from './command.ts'
@@ -11,11 +10,22 @@ export * from './parser.ts'
 
 declare module 'cordis' {
   interface Context {
+    /** Command-line registration and execution service. */
     'std:cli': Cli
   }
 
   interface Events {
+    /**
+     * Dispatched before resolving a command from `input`; returning a non-`undefined` value intercepts execution.
+     * @experimental
+     * @mode bail
+     */
     'cli/execute'(input: Input): any
+    /**
+     * Dispatched when `executeArgv()` catches a `CliSyntaxError` to format the error output.
+     * @experimental
+     * @mode waterfall
+     */
     'cli/error'(command: string, next: (output: string) => string): string
   }
 }
@@ -81,12 +91,17 @@ export namespace Cli {
   }
 }
 
+/** Service for registering, parsing and executing command-line commands. */
 export class Cli extends Service {
   private _builtin: Dict<Type | undefined> = {}
   private _commands = new DisposableList<Command>()
   private _aliases: Dict<Command | undefined> = Object.create(null)
 
-  constructor(ctx: Context, public config: Cli.Config = {}) {
+  constructor(
+    ctx: Context,
+    /** Configuration options for the CLI service. */
+    public config: Cli.Config = {},
+  ) {
     super(ctx, 'std:cli')
 
     this.define('string', source => source)
@@ -125,13 +140,19 @@ export class Cli extends Service {
 
     help.apply(ctx)
 
-    if (ctx[Symbol.for('cordis.entry')]) {
-      ctx.inject({
-        loader: { await: true },
-      }, () => this.executeArgv())
+    const host = (ctx as any)[Symbol.for('cordis.spec.host')] as { settle?: () => Promise<void> } | undefined
+    if (host?.settle) {
+      ctx.effect(() => {
+        let active = true
+        host.settle!().then(() => {
+          if (active) return this.executeArgv()
+        }, () => {})
+        return () => { active = false }
+      })
     }
   }
 
+  /** Register a named parameter type for command arguments and options. */
   define<K extends keyof Types>(name: K, parse: Type.Parse<Types[K]>, options?: Omit<Type<Types[K]>, 'parse'>) {
     return this.ctx.effect(() => {
       this._builtin[name] = { name, ...options, parse }
@@ -139,7 +160,7 @@ export class Cli extends Service {
     })
   }
 
-  parseType(type: any): Type {
+  private parseType(type: any): Type {
     if (typeof type === 'string') {
       type = this._builtin[type]
       if (!type) throw new Error(`unknown type "${type}"`)
@@ -162,7 +183,7 @@ export class Cli extends Service {
     return type ?? { parse: source => source }
   }
 
-  parseParams(source: string, kind: ParamKind): Param[] {
+  private parseParams(source: string, kind: ParamKind): Param[] {
     let cap: RegExpExecArray | null
     const args: Param[] = []
     while ((cap = BRACKET_REGEXP.exec(source))) {
@@ -184,6 +205,10 @@ export class Cli extends Service {
     return args
   }
 
+  /**
+   * Register a command (or dot-separated subcommand) with optional positional argument syntax.
+   * @param source - command path followed by `<required>` / `[optional]` argument definitions.
+   */
   command<S extends string>(source: S, config?: CommandConfig): Command<ParseArgument<S>>
   command<S extends string>(source: S, desc: string, config?: CommandConfig): Command<ParseArgument<S>>
   command(source: string, ...args: [CommandConfig?] | [string, CommandConfig?]) {
@@ -196,6 +221,10 @@ export class Cli extends Service {
     return command
   }
 
+  /**
+   * Resolve and execute a command from `input`, returning its output string if any.
+   * Throws a `CliSyntaxError` if command resolution or parsing fails.
+   */
   async execute(input: Input, args: any[] = [], options: Dict = {}): Promise<string | undefined> {
     // bail: components (like help) can intercept by returning a result
     const intercepted = this.ctx.bail('cli/execute', input)
@@ -247,6 +276,10 @@ export class Cli extends Service {
     }
   }
 
+  /**
+   * Execute `process.argv.slice(2)`, writing output to stdout or formatted errors
+   * to stderr and exiting with code `1` on failure.
+   */
   async executeArgv() {
     /* eslint-disable no-console */
     const input = new Input.Argv()

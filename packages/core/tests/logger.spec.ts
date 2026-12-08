@@ -1,7 +1,10 @@
+import * as core from '../src/index.ts'
 import { Context, Service } from '../src/index.ts'
 import { Exporter, Logger, Message } from '../src/logger.ts'
 import { describe, expect, it, vi } from 'vitest'
 import { sleep } from './utils.ts'
+
+const SuppressedError = (core as any).SuppressedError
 
 function setup() {
   const ctx = new Context()
@@ -17,26 +20,26 @@ function setup() {
 describe('Logger', () => {
   it('keeps the bounded buffer in place and chronological', () => {
     const ctx = new Context()
-    const buffer = ctx.logger.buffer
-    ctx.logger.bufferSize = 2
+    const buffer = ctx.logger['buffer']
+    ctx.logger['bufferSize'] = 2
     ctx.logger.info('one')
     ctx.logger.info('two')
     ctx.logger.info('three')
-    expect(ctx.logger.buffer).toBe(buffer)
+    expect(ctx.logger['buffer']).toBe(buffer)
     expect(buffer.map(message => message.args[0])).toEqual(['two', 'three'])
 
-    ctx.logger.bufferSize = 1
+    ctx.logger['bufferSize'] = 1
     ctx.logger.info('four')
     expect(buffer.map(message => message.args[0])).toEqual(['four'])
 
-    ctx.logger.bufferSize = 0
+    ctx.logger['bufferSize'] = 0
     ctx.logger.info('five')
     expect(buffer).toEqual([])
   })
 
   it('disposes the exporter that registered the disposer', () => {
     const ctx = new Context()
-    ctx.logger.exporters.clear()
+    ctx.logger['exporters'].clear()
     const first: Message[] = []
     const second: Message[] = []
     const disposeFirst = ctx.logger.exporter({ export: message => first.push(message) })
@@ -153,23 +156,46 @@ describe('Logger', () => {
     expect(captured.map(m => m.name)).toContain('foo:driver')
   })
 
-  it('logs an error whose errors array is empty', () => {
+  it('ignores an aggregate error whose errors array is empty', () => {
     const { ctx, captured } = setup()
-    const error = new Error('empty aggregate')
-    ;(error as any).errors = []
-    ctx.logger.warn(error)
-    expect(captured).toHaveLength(1)
-    expect(captured[0].args[0]).toBe(error)
+    ctx.logger.warn(new AggregateError([], 'empty aggregate'))
+    expect(captured).toHaveLength(0)
   })
 
   it('flattens an aggregate error into its members', () => {
     const { ctx, captured } = setup()
     const inner = new Error('inner')
-    const outer = new Error('outer')
-    ;(outer as any).errors = [inner]
+    const outer = new AggregateError([inner], 'outer')
     ctx.logger.warn(outer)
     expect(captured).toHaveLength(1)
     expect(captured[0].args[0]).toBe(inner)
+  })
+
+  it('does not flatten a plain error carrying errors or suppressed fields', () => {
+    const { ctx, captured } = setup()
+    const withErrors = Object.assign(new Error('plain1'), { errors: [new Error('a')] })
+    const withSuppressed = Object.assign(new Error('plain2'), { error: new Error('b'), suppressed: new Error('c') })
+    ctx.logger.warn(withErrors)
+    ctx.logger.warn(withSuppressed)
+    expect(captured.map(m => m.args[0])).toEqual([withErrors, withSuppressed])
+  })
+
+  it('flattens a suppressed error chain in occurrence order', () => {
+    const { ctx, captured } = setup()
+    const e1 = new Error('first')
+    const e2 = new Error('second')
+    const e3 = new Error('third')
+    ctx.logger.warn(new SuppressedError(e3, new SuppressedError(e2, e1)))
+    expect(captured.map(m => m.args[0])).toEqual([e1, e2, e3])
+  })
+
+  it('logs every error of a cyclic suppressed error once', () => {
+    const { ctx, captured } = setup()
+    const a = new Error('a')
+    const err = new SuppressedError(a, undefined)
+    err.suppressed = err
+    expect(() => ctx.logger.warn(err)).not.toThrow()
+    expect(captured.map(m => m.args[0])).toEqual([a])
   })
 
   it('logs every error of a cyclic cause chain once', () => {

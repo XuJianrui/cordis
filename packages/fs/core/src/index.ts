@@ -17,11 +17,12 @@ export type * from './entry.ts'
 export * from './error.ts'
 export * from './ref.ts'
 export * from './filter.ts'
-export type * from './path.ts'
+export type { Path } from './path.ts'
 export * from './watcher.ts'
 
 declare module 'cordis' {
   interface Context {
+    /** File system service routing operations by location prefix. */
     'std:fs': Fs
   }
 }
@@ -50,6 +51,22 @@ function normalizePrefix(prefix: string | URL) {
   const url = new URL(prefix)
   assertLocation(url)
   return url.href.endsWith('/') ? url.href : url.href + '/'
+}
+
+// whether a mount at `prefix` serves `url`
+function serves(prefix: string, url: URL) {
+  if (prefix === '') return true
+  if (prefix.endsWith(':')) return url.protocol === prefix
+  return url.href.startsWith(prefix) || url.href + '/' === prefix
+}
+
+// whether one of two normalized prefixes contains the other
+function overlaps(a: string, b: string) {
+  if (a === '' || b === '') return true
+  if (a.endsWith(':') && b.endsWith(':')) return a === b
+  if (a.endsWith(':')) return new URL(b).protocol === a
+  if (b.endsWith(':')) return new URL(a).protocol === b
+  return a.startsWith(b) || b.startsWith(a)
 }
 
 /** The number of retries of the rename of an atomic write that fails with `Busy`. */
@@ -227,7 +244,7 @@ export class Fs extends Service<Fs.Intercept> {
   private _mounts = new Map<string, Mount>()
   /** the connection that serves each watch, if any */
   private _watchers = new Map<Watcher, Connection | undefined>()
-  public config: Fs.Config
+  private config: Fs.Config
 
   constructor(ctx: Context, config: Fs.Config = {}) {
     super(ctx, 'std:fs')
@@ -261,21 +278,20 @@ export class Fs extends Service<Fs.Intercept> {
 
   /**
    * Mount a provider at a scheme, such as `s3:`, at a URL, such as
-   * `file:///`, or at the empty string, which contains every location. A
-   * location goes to the provider of the longest prefix that contains it, so a
-   * provider at the empty string serves the locations of no other mount, and
-   * no location fails with `NoProvider` while it is mounted. The mount ends
-   * with the calling fiber.
+   * `file:///`, or at the empty string, which contains every location. The
+   * prefixes of the mounts are disjoint: mounting at a prefix that contains or
+   * is contained by that of another mount throws, so a location goes to at
+   * most one provider. The mount ends with the calling fiber.
    *
-   * Every watch follows the routing: a change of the mounts moves it to the
-   * provider its location goes to, and a watch without a provider is resumed
-   * once one is mounted. Changes while a watch has no provider are not reported.
+   * Every watch follows the routing: a watch whose mount ends is suspended,
+   * and resumed once a provider is mounted for its location. Changes while a
+   * watch has no provider are not reported.
    */
   mount(prefix: string | URL, provider: FsProvider) {
     const key = normalizePrefix(prefix)
     return this.ctx.effect(() => {
-      if (this._mounts.has(key)) {
-        throw new Error(`a provider is already mounted at ${key}`)
+      for (const other of this._mounts.keys()) {
+        if (overlaps(key, other)) throw new Error(`cannot mount at ${key}, which overlaps the mount at ${other}`)
       }
       this._mounts.set(key, { prefix: key, provider })
       this._reroute()
@@ -301,14 +317,9 @@ export class Fs extends Service<Fs.Intercept> {
   }
 
   private _match(url: URL): Mount | undefined {
-    let result: Mount | undefined
     for (const mount of this._mounts.values()) {
-      const matches = mount.prefix.endsWith(':')
-        ? url.protocol === mount.prefix
-        : url.href.startsWith(mount.prefix) || url.href + '/' === mount.prefix
-      if (matches && (!result || mount.prefix.length > result.prefix.length)) result = mount
+      if (serves(mount.prefix, url)) return mount
     }
-    return result
   }
 
   private _route(url: URL): Mount {
@@ -517,7 +528,7 @@ export class Fs extends Service<Fs.Intercept> {
     }
 
     const owns = (location: URL) => this._match(location) === mount
-    const { url: dest, stats } = await fileTarget(url, mount, this._mounts.size, owns, staged).catch((error) => {
+    const { url: dest, stats } = await fileTarget(url, mount, owns, staged).catch((error) => {
       // a missing parent directory, by which the file is missing
       if (ifMatch !== undefined && isCode(error, 'NotFound')) matchVersion(url, undefined, ifMatch, mount.prefix)
       throw error
@@ -569,7 +580,9 @@ export class Fs extends Service<Fs.Intercept> {
 
   /**
    * Resolve unless the operation is known to be denied: a missing location
-   * rejects with `NotFound`, and a denial by the storage with `PermissionDenied`.
+   * rejects with `NotFound`, a denial by the storage with `PermissionDenied`,
+   * an undeclared `mode` throws `TypeError`, and a provider without `access()`
+   * rejects with `NotSupported`.
    */
   async access(path: Path, mode: AccessMode): Promise<void> {
     // checked here, so that a provider receives only the modes it is declared to receive
@@ -808,7 +821,11 @@ export class Fs extends Service<Fs.Intercept> {
     }
   }
 
-  /** Watch a file or a directory. The watch ends with the calling fiber. */
+  /**
+   * Watch a file or a directory. Throws `NoProvider` if no provider is mounted
+   * for `path`, or `NotSupported` if the mounted provider does not implement
+   * `watch()`. The watch ends with the calling fiber.
+   */
   watch(path: Path, options: WatchOptions = {}): Watcher {
     const url = this.resolve(path)
     const mount = this._route(url)
@@ -982,9 +999,14 @@ export interface BaseFs extends FsProvider {}
 
 /** A provider that mounts itself at `config.mount`. */
 export abstract class BaseFs {
+  /** Services required by `BaseFs` providers. */
   static inject = ['std:fs']
 
-  constructor(public ctx: Context, config: BaseFs.Config) {
+  constructor(
+    /** Context in which this provider is registered. */
+    protected ctx: Context,
+    config: BaseFs.Config,
+  ) {
     ctx.std.fs.mount(config.mount, this)
   }
 }

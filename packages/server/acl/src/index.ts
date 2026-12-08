@@ -1,10 +1,11 @@
-import { Context } from 'cordis'
+import { defineComponent } from 'cordis'
 import type {} from '@cordisjs/server'
 import z from 'schemastery'
 
 declare module '@cordisjs/server' {
   namespace Route {
     interface Options {
+      /** Override allowed `Host` header values for this route (`true` allows any, `false` allows loopback only, array allows loopback plus listed hosts/domain suffixes). */
       allowedHosts?: boolean | string[]
     }
   }
@@ -38,28 +39,35 @@ function isAllowed(allowed: boolean | string[] | undefined, hostHeader: string |
   return allowed.some((p) => matchHost(p, host))
 }
 
-export interface Config {
-  allowedHosts?: boolean | string[]
+namespace Acl {
+  export interface Config {
+    /** Default allowed `Host` header values across routes (`true` allows any, `false` allows loopback only, array allows loopback plus listed hosts/domain suffixes). */
+    allowedHosts?: boolean | string[]
+  }
 }
 
-export const Config: z<Config> = z.object({
+const Config: z<Acl.Config> = z.object({
   allowedHosts: z.union([
     z.boolean(),
     z.array(String),
   ]).description('The hosts allowed to access the routes. `true` allows any host, and `false` allows the loopback hosts only. A list allows the loopback hosts and the listed ones, where an entry such as `.example.com` matches the domain and its subdomains. The `allowedHosts` option of a route overrides it.'),
 })
 
-export const name = 'server:acl'
+/** Enforce `Host` header access control lists on `std:server` routes. */
+const Acl = defineComponent({
+  name: 'server:acl',
+  inject: ['std:server'],
+  Config,
+  apply(ctx, config: Acl.Config) {
+    ctx.on('server/route-check', (req, route) => {
+      const allowed = route.options.allowedHosts ?? config.allowedHosts
+      const host = req.headers.get('host')
+      if (!isAllowed(allowed, host)) {
+        ctx.logger?.debug('skip %s (host=%s)', req.url, host)
+        return true
+      }
+    })
+  },
+})
 
-export const inject = ['std:server']
-
-export function apply(ctx: Context, config: Config) {
-  ctx.on('server/route-check', (req, route) => {
-    const allowed = route.options.allowedHosts ?? config.allowedHosts
-    const host = req.headers.get('host')
-    if (!isAllowed(allowed, host)) {
-      ctx.logger?.debug('skip %s (host=%s)', req.url, host)
-      return true
-    }
-  })
-}
+export default Acl

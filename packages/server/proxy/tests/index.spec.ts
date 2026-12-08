@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import HTTP from '@cordisjs/http'
 import LoggerConsole from '@cordisjs/logger-console'
 import Server from '@cordisjs/server'
-import * as Proxy from '../src/index.ts'
+import Proxy from '../src/index.ts'
 
 function sleep(ms = 0) {
   return new Promise<void>((resolve) => setTimeout(resolve, ms))
@@ -415,7 +415,7 @@ describe('@cordisjs/server-proxy', () => {
       ['X-Explicit', 'Cookie', true, /cookie/i],
     ] as const)('rejects the mapping of %s from %s at load time', async (name, source, isolateOrigin, error) => {
       const fiber = proxy.use(Proxy, { target: '', isolateOrigin, requestHeaders: { [name]: source } })
-      await expect(fiber.await()).rejects.toThrow(error)
+      await expect(fiber).rejects.toThrow(error)
     })
 
     it('keeps proxy credentials and fields named by Connection on the incoming hop', async () => {

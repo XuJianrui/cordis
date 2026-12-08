@@ -2,17 +2,31 @@ import { Context } from 'cordis'
 import { noop } from 'cosmokit'
 import Fs from '@cordisjs/fs'
 import NodeFs from '@cordisjs/fs-node'
-import { EntryOptions, Loader } from '@cordisjs/loader'
-import * as daemon from './daemon.ts'
+import Include from '@cordisjs/include'
+import { Spec, SpecConfig } from '@cordisjs/spec'
+import daemon, { DaemonConfig } from './daemon.ts'
+
+export type { DaemonConfig }
 
 export interface Config {
+  /** Base URL used to initialize the filesystem service. */
   baseUrl?: string
+  /** Extra Node.js arguments passed when spawning a daemon worker. */
   execArgv?: string[]
+  /** Entry configuration path passed to `@cordisjs/include`. */
   path: string
-  daemon: daemon.Config
-  prelude?: EntryOptions[]
+  /** Daemon supervision options. */
+  daemon: DaemonConfig
+  /** Spec components loaded before the entry configuration. */
+  prelude?: SpecConfig[]
 }
 
+/**
+ * Boot a Cordis application context inside the worker process, installing stdio
+ * error guards, optional daemon supervision, filesystem services, prelude specs
+ * and the entry configuration.
+ * @experimental
+ */
 export async function start(config: Config) {
   const ctx = new Context()
 
@@ -36,15 +50,15 @@ export async function start(config: Config) {
   }
   await ctx.use(Fs, { baseUrl: config.baseUrl })
   await ctx.use(NodeFs)
-  await ctx.use(Loader)
-  for (const options of config.prelude ?? []) {
-    await ctx.loader.create(options)
+  if (config.prelude?.length) {
+    const hosted = ctx.extend({ [Spec.hostKey]: { ctx } })
+    for (const item of config.prelude) {
+      const spec = await hosted.use(Spec, item)
+      await spec?.settle().catch(noop)
+    }
   }
-  await ctx.loader.create({
-    name: '@cordisjs/include',
-    config: {
-      path: config.path,
-      enableLogs: true,
-    },
+  await ctx.use(Include, {
+    path: config.path,
+    logger: true,
   })
 }

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest'
 import { Context } from 'cordis'
 import { Cli, Command, Input } from '@cordisjs/cli'
 
@@ -75,24 +75,24 @@ describe('CLI Service', () => {
 
   describe('parseType', () => {
     it('should handle regex type', () => {
-      const type = ctx.std.cli.parseType(/^\d+$/)
+      const type = ctx.std.cli['parseType'](/^\d+$/)
       expect(type.parse('123')).to.equal('123')
       expect(() => type.parse('abc')).to.throw()
     })
 
     it('should handle array type (enum)', () => {
-      const type = ctx.std.cli.parseType(['foo', 'bar', 'baz'] as const)
+      const type = ctx.std.cli['parseType'](['foo', 'bar', 'baz'] as const)
       expect(type.parse('foo')).to.equal('foo')
       expect(() => type.parse('qux')).to.throw()
     })
 
     it('should handle function type', () => {
-      const type = ctx.std.cli.parseType((s: string) => parseInt(s))
+      const type = ctx.std.cli['parseType']((s: string) => parseInt(s))
       expect(type.parse('42')).to.equal(42)
     })
 
     it('should handle undefined (default to string)', () => {
-      const type = ctx.std.cli.parseType(undefined)
+      const type = ctx.std.cli['parseType'](undefined)
       expect(type.parse('hello')).to.equal('hello')
     })
   })
@@ -634,5 +634,64 @@ describe('Multi-level Command Execution', () => {
 
     parent.dispose()
     child.dispose()
+  })
+})
+
+describe('host settle', () => {
+  const hostKey = Symbol.for('cordis.spec.host')
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('waits for host.settle() without blocking its own load and executes argv', async () => {
+    const spy = vi.spyOn(Cli.prototype, 'executeArgv').mockResolvedValue(undefined)
+    const gate = Promise.withResolvers<void>()
+    const root = new Context()
+    ;(root as any)[hostKey] = { settle: () => gate.promise }
+
+    const fiber = root.use(Cli)
+    await fiber
+    expect(spy).not.toHaveBeenCalled()
+
+    gate.resolve()
+    await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(1))
+    await fiber.dispose()
+  })
+
+  it('cancels argv execution if disposed before host.settle() resolves', async () => {
+    const spy = vi.spyOn(Cli.prototype, 'executeArgv').mockResolvedValue(undefined)
+    const gate = Promise.withResolvers<void>()
+    const root = new Context()
+    ;(root as any)[hostKey] = { settle: () => gate.promise }
+
+    const fiber = root.use(Cli)
+    await fiber
+    await fiber.dispose()
+    gate.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(spy).not.toHaveBeenCalled()
+  })
+
+  it('does not execute argv when host has no settle() or settle() rejects', async () => {
+    const spy = vi.spyOn(Cli.prototype, 'executeArgv').mockResolvedValue(undefined)
+    const root1 = new Context()
+    ;(root1 as any)[hostKey] = {}
+    const f1 = root1.use(Cli)
+    await f1
+
+    const root2 = new Context()
+    ;(root2 as any)[hostKey] = { settle: () => Promise.reject(new Error('failed')) }
+    const f2 = root2.use(Cli)
+    await f2
+
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(spy).not.toHaveBeenCalled()
+
+    await f1.dispose()
+    await f2.dispose()
   })
 })
